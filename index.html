@@ -1457,7 +1457,7 @@ const BEN = {
 const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
 const AI_CACHE = 'tesr-forge-ai-v1';
 const AI_N = 1024;                                 // ขนาด input ของโมเดล
-let _ort = null, _benSess = null, _benIdle = null, _benBad = false, _imglyMod = null;
+let _benIdle = null, _benBad = false, _imglyMod = null;
 
 async function canUseBen(){
   if (_benBad || !navigator.gpu) return false;
@@ -1470,58 +1470,109 @@ async function canUseBen(){
   } catch(e){ return false; }
 }
 
-async function fetchModel(onProgress){
-  let cache = null;
-  try{
-    cache = await caches.open(AI_CACHE);
-    const hit = await cache.match(BEN.url);
-    if (hit){
-      const b = new Uint8Array(await hit.arrayBuffer());
-      if (b.length === BEN.bytes) return b;
-      await cache.delete(BEN.url);
+/* ---- ส่วนที่รันใน Worker แยกจากหน้าเว็บ ----
+   ถ้าการ์ดจอหลุดหรือค้าง จะค้างแค่ Worker: หน้าเว็บสั่งปิดแล้วเริ่มใหม่ได้ งานที่ทำอยู่ไม่หาย */
+function benWorkerMain(){
+  let ort = null, sess = null;
+  const loadModel = async (q, progress) => {
+    let cache = null;
+    try{
+      cache = await caches.open(q.cache);
+      const hit = await cache.match(q.url);
+      if (hit){
+        const b = new Uint8Array(await hit.arrayBuffer());
+        if (b.length === q.bytes) return b;
+        await cache.delete(q.url);
+      }
+    } catch(e){ cache = null; }
+    const res = await fetch(q.url);
+    if (!res.ok) throw new Error('network: model ' + res.status);
+    const buf = new Uint8Array(q.bytes), rd = res.body.getReader();
+    let n = 0, shown = -1;
+    for (;;){
+      const { done, value } = await rd.read();
+      if (done) break;
+      if (n + value.length > q.bytes) throw new Error('network: model size mismatch');
+      buf.set(value, n); n += value.length;
+      const pct = Math.floor(n / q.bytes * 100);
+      if (pct !== shown) progress(shown = pct);
     }
-  } catch(e){ cache = null; }
-  const res = await fetch(BEN.url);
-  if (!res.ok) throw new Error('model download ' + res.status);
-  const buf = new Uint8Array(BEN.bytes), rd = res.body.getReader();
-  let n = 0;
-  for (;;){
-    const { done, value } = await rd.read();
-    if (done) break;
-    if (n + value.length > BEN.bytes) throw new Error('model size mismatch');
-    buf.set(value, n); n += value.length;
-    onProgress(n / BEN.bytes);
-  }
-  if (n !== BEN.bytes) throw new Error('model download incomplete');
-  if (cache) try{ await cache.put(BEN.url, new Response(new Blob([buf]))); } catch(e){ /* พื้นที่ไม่พอ: รอบหน้าโหลดใหม่ */ }
-  return buf;
+    if (n !== q.bytes) throw new Error('network: model incomplete');
+    if (cache) try{ await cache.put(q.url, new Response(new Blob([buf]))); } catch(e){ /* พื้นที่ไม่พอ: รอบหน้าโหลดใหม่ */ }
+    return buf;
+  };
+  self.onmessage = async ev => {
+    const q = ev.data;
+    try{
+      if (q.cmd === 'init'){
+        ort = await import(q.base + 'ort.webgpu.min.mjs');
+        ort.env.wasm.wasmPaths = q.base;
+        ort.env.logLevel = 'error';
+        if (ort.env.webgpu) ort.env.webgpu.powerPreference = 'high-performance';
+        const bytes = await loadModel(q, pct => self.postMessage({ id: q.id, pct }));
+        self.postMessage({ id: q.id, pct: -1 });
+        sess = await ort.InferenceSession.create(bytes, { executionProviders:['webgpu'] });
+        try{
+          const dev = await ort.env.webgpu.device;
+          if (dev && dev.lost) dev.lost.then(i => self.postMessage({ lost: (i.reason || '') + ' ' + (i.message || '') }));
+        } catch(e){ /* ไม่มีข้อมูล device ก็ยังมีตัวจับเวลา */ }
+        self.postMessage({ id: q.id, done: true });
+      } else {
+        const t = new ort.Tensor('float32', q.x, [1, 3, q.n, q.n]);
+        const out = await sess.run({ [sess.inputNames[0]]: t });
+        const o = out[sess.outputNames[0]], a = Float32Array.from(await o.getData());
+        t.dispose(); o.dispose();
+        self.postMessage({ id: q.id, done: true, a }, [a.buffer]);
+      }
+    } catch(e){
+      const m = String(e && e.message || e);
+      self.postMessage({ id: q.id, err: /Failed to fetch|NetworkError|import/i.test(m) ? 'network: ' + m : m });
+    }
+  };
 }
-async function getBenSession(status){
+let _ben = null;                                   // { w, ready, wait: Map, seq }
+const BEN_TIMEOUT = 60000;                         // ไม่มีความคืบหน้าเกินนี้ถือว่าค้าง
+function killBen(why){
   clearTimeout(_benIdle);
-  if (_benSess) return _benSess;
-  status('กำลังเตรียม AI…');
-  if (!_ort){
-    _ort = await import(ORT_BASE + 'ort.webgpu.min.mjs');
-    _ort.env.wasm.wasmPaths = ORT_BASE;
-    _ort.env.logLevel = 'error';
-    if (_ort.env.webgpu) _ort.env.webgpu.powerPreference = 'high-performance';
-  }
-  const bytes = await fetchModel(p => status(`โหลดโมเดล AI ${Math.round(p*100)}% (ครั้งแรกครั้งเดียว)`));
-  status('กำลังเตรียม AI…');
-  _benSess = await _ort.InferenceSession.create(bytes, { executionProviders:['webgpu'] });
-  return _benSess;
+  const b = _ben; _ben = null;
+  if (!b) return;
+  b.w.terminate();                                 // คืนแรมการ์ดจอทั้งหมดแน่นอนกว่า release()
+  URL.revokeObjectURL(b.url);
+  b.wait.forEach(p => { clearTimeout(p.tm); p.reject(new Error(why || 'stopped')); });
 }
-function releaseBenLater(){                        // ไม่ใช้ 2 นาที คืนแรมการ์ดจอให้เครื่อง
+function benCall(msg, transfer, onPct){
+  const b = _ben;
+  return new Promise((resolve, reject) => {
+    const id = ++b.seq, p = { resolve, reject, onPct, tm: 0 };
+    p.beat = () => { clearTimeout(p.tm); p.tm = setTimeout(() => killBen('timeout'), BEN_TIMEOUT); };
+    b.wait.set(id, p); p.beat();
+    b.w.postMessage({ ...msg, id }, transfer || []);
+  });
+}
+async function startBen(status){
   clearTimeout(_benIdle);
-  _benIdle = setTimeout(dropBen, 120000);
+  if (_ben && _ben.ready) return;
+  killBen();
+  status('กำลังเตรียม AI…');
+  const url = URL.createObjectURL(new Blob(['(' + benWorkerMain + ')()'], { type:'text/javascript' }));
+  const b = _ben = { w: new Worker(url, { type:'module' }), url, ready: false, wait: new Map(), seq: 0 };
+  b.w.onerror = e => { if (_ben === b) killBen('worker: ' + (e.message || 'error')); };
+  b.w.onmessage = e => {
+    const m = e.data;
+    if (m.lost !== undefined){ if (_ben === b) killBen('gpu lost: ' + m.lost); return; }
+    const p = b.wait.get(m.id); if (!p) return;
+    if (m.pct !== undefined){ p.beat(); if (p.onPct) p.onPct(m.pct); return; }
+    clearTimeout(p.tm); b.wait.delete(m.id);
+    if (m.err) p.reject(new Error(m.err)); else p.resolve(m);
+  };
+  await benCall({ cmd:'init', base: ORT_BASE, url: BEN.url, bytes: BEN.bytes, cache: AI_CACHE }, null,
+    pct => status(pct < 0 ? 'กำลังเตรียม AI…' : `โหลดโมเดล AI ${pct}% (ครั้งแรกครั้งเดียว)`));
+  b.ready = true;
 }
-function dropBen(){
-  const s = _benSess; _benSess = null;
-  if (s) Promise.resolve(s.release()).catch(() => {});
-}
+window.addEventListener('pagehide', () => killBen());
 
 /* รันโมเดลบนพื้นที่ rect ของรูป -> alpha 1024×1024 (0..1) */
-async function benAlpha(sess, src, rect){
+async function benAlpha(src, rect){
   const N = AI_N, P = N * N;
   const c = document.createElement('canvas'); c.width = c.height = N;
   const x = c.getContext('2d', { willReadFrequently:true });
@@ -1533,11 +1584,7 @@ async function benAlpha(sess, src, rect){
     const m = BEN.mean[k], s = BEN.std[k];
     for (let i = 0, j = k; i < P; i++, j += 4) f[k*P + i] = (d[j]/255 - m) / s;
   }
-  const t = new _ort.Tensor('float32', f, [1, 3, N, N]);
-  const out = await sess.run({ [sess.inputNames[0]]: t });
-  const o = out[sess.outputNames[0]];
-  const v = Float32Array.from(await o.getData());
-  t.dispose(); o.dispose();
+  const v = (await benCall({ cmd:'run', x: f, n: N }, [f.buffer])).a;
   // การ์ดจอบางรุ่นคำนวณเพี้ยนแบบไม่แจ้ง error: ผลที่ถูกต้องเกือบทุกพิกเซลต้องใกล้ 0 หรือ 1
   let mid = 0;
   for (let i = 0; i < P; i++){
@@ -1688,11 +1735,11 @@ function composeCut(src, map){
 
 async function cutWithBen(src, status){
   const W = src.width, H = src.height;
-  const sess = await getBenSession(status);
+  await startBen(status);
   status('AI กำลังหาวัตถุ…');
-  const m1 = await benAlpha(sess, src, { x:0, y:0, w:W, h:H });
+  const m1 = await benAlpha(src, { x:0, y:0, w:W, h:H });
   const p1 = keepPieces(m1, false);
-  if (!p1) return null;
+  if (!p1) throw new Error('empty result');      // การ์ดจอหลุดก็ได้ภาพว่างเหมือนกัน จึงต้องลองซ้ำก่อนสรุป
   // วัตถุเล็กในเฟรม -> ซูมเฉพาะส่วนนั้นแล้วให้ AI ดูอีกรอบ ได้ขอบและรูเล็ก ๆ คมขึ้น
   const b = p1.box, sx = W/p1.w, sy = H/p1.h;
   const pad = 0.08 * Math.max((b.x1-b.x0)*sx, (b.y1-b.y0)*sy) + 8;
@@ -1700,10 +1747,34 @@ async function cutWithBen(src, status){
   const rect = { x, y, w: Math.min(W, Math.ceil(b.x1*sx + pad)) - x, h: Math.min(H, Math.ceil(b.y1*sy + pad)) - y };
   if (rect.w * rect.h < 0.72 * W * H && rect.w > 16 && rect.h > 16){
     status('ซูมเก็บรายละเอียด…');
-    const m2 = await benAlpha(sess, src, rect);
-    if (agreement(p1, m2, W, H) > 0.85) return m2; // สองรอบเห็นตรงกันจึงใช้ผลที่ละเอียดกว่า
+    try{
+      const m2 = await benAlpha(src, rect);
+      if (agreement(p1, m2, W, H) > 0.85) return m2; // สองรอบเห็นตรงกันจึงใช้ผลที่ละเอียดกว่า
+    } catch(err){                                  // รอบซูมพลาด ยังมีผลรอบแรกที่ใช้ได้
+      console.warn('BEN2 zoom pass:', err && err.message);
+      killBen();
+    }
   }
   return m1;
+}
+/* ลองสูงสุด 2 ครั้ง (ครั้งที่สองเริ่ม Worker ใหม่) คืน null = ให้ใช้โหมดสำรอง */
+async function tryBen(src, status){
+  for (let k = 0; k < 2; k++){
+    try{
+      const cut = await cutWithBen(src, status);
+      clearTimeout(_benIdle);
+      _benIdle = setTimeout(() => killBen(), 120000);      // ไม่ใช้ 2 นาที คืนแรมการ์ดจอให้เครื่อง
+      return cut;
+    } catch(err){
+      const m = String(err && err.message || err);
+      console.warn('BEN2 attempt ' + (k+1) + ':', m);
+      killBen();
+      if (/^network/.test(m)) return null;         // เน็ตมีปัญหา ไม่ใช่การ์ดจอ: รอบหน้าลองใหม่ได้
+      if (k === 1 && m !== 'empty result') _benBad = true;
+      if (m === 'timeout'){ _benBad = true; return null; }
+    }
+  }
+  return null;
 }
 /* IoU ของรอบแรกกับรอบสองภายในกรอบซูม */
 function agreement(p1, m2, W, H){
@@ -1765,15 +1836,8 @@ $('aiRemove').onclick = async () => {
     const rec = ensureSrcRec(img);
     // เคยตัดแล้วกดซ้ำ = เริ่มจากภาพก่อนตัด · ยังไม่เคย = ใช้ภาพปัจจุบัน (รวมที่ยางลบไว้)
     const src = rec.cut ? rec.aiSrc : copyToCanvas(img._originalElement);
-    let cut, backup = !(await canUseBen());
-    if (!backup){
-      try{ cut = await cutWithBen(src, status); }
-      catch(err){
-        console.warn('BEN2 failed, using backup model:', err);
-        if (!/download|fetch|network/i.test(String(err && err.message || err))) _benBad = true;
-        dropBen(); backup = true;
-      } finally { if (_benSess) releaseBenLater(); }
-    }
+    let cut = (await canUseBen()) ? await tryBen(src, status) : null;
+    const backup = !cut;
     if (backup) cut = await cutWithImgly(src, status);
     if (!canvas.getObjects().includes(img)){ toast('รูปนี้ถูกเปลี่ยนระหว่างที่ AI ทำงาน — กดลบพื้นหลังอีกครั้ง'); return; }
     if (!cut || !keepPieces(cut, false)){ toast('AI หาวัตถุในรูปนี้ไม่เจอ — ลองครอบตัดให้วัตถุใหญ่ขึ้น หรือใช้โหมดจิ้มสี'); return; }
@@ -1781,7 +1845,7 @@ $('aiRemove').onclick = async () => {
     await new Promise(r => setTimeout(r, 30));     // ให้ปุ่มอัปเดตข้อความก่อนคำนวณ
     rec.aiSrc = src; rec.cut = cut;
     applyCut(img, rec);
-    toast(backup ? 'ตัดพื้นหลังแล้ว (โหมดสำรอง — เครื่องนี้ใช้ AI ตัวละเอียดไม่ได้) เก็บงานต่อด้วยยางลบได้'
+    toast(backup ? 'ตัดพื้นหลังแล้ว (โหมดสำรอง — รอบนี้ AI ตัวละเอียดใช้ไม่ได้) เก็บงานต่อด้วยยางลบได้'
                  : 'ตัดพื้นหลังเสร็จแล้ว — มีชิ้นเกินกด "เฉพาะชิ้นหลัก" · ส่วนไหนหายใช้ยางลบโหมด "คืนกลับ"');
   } catch(err){
     console.error('AI remove failed:', err);
