@@ -455,14 +455,16 @@ main{display:grid; grid-template-columns:1fr 292px; min-height:0}
         <div class="sec">
           <h3>ลบพื้นหลัง</h3>
           <button class="btn primary" id="aiRemove" style="width:100%; justify-content:center">✨ ลบพื้นหลังอัตโนมัติ (AI)</button>
-          <div class="hint" style="margin:6px 0 12px">คลิกเดียวจบ แบบเดียวกับ Remove Background ใน PowerPoint และ Select Subject ใน Photoshop — ใช้ได้กับสินค้า คน สัตว์ พื้นหลังซับซ้อน · ครั้งแรกจะโหลดโมเดล AI (~40MB) จากนั้นเบราว์เซอร์จะจำไว้ ทำงานในเครื่อง รูปไม่ถูกส่งขึ้นเซิร์ฟเวอร์</div>
+          <div class="grid2" style="margin-top:8px">
+            <button class="chip on" data-keep="all">เก็บทุกชิ้น</button>
+            <button class="chip" data-keep="main">เฉพาะชิ้นหลัก</button>
+          </div>
+          <button class="chip" id="magicReset" style="width:100%; margin-top:6px">↩ คืนพื้นหลังเดิม</button>
+          <div class="hint" style="margin:6px 0 12px">คลิกเดียวจบ AI หาวัตถุ ซูมเก็บรายละเอียด แล้วล้างสีพื้นเดิมออกจากขอบให้ · มีของอื่นติดมากด <b>เฉพาะชิ้นหลัก</b> เปลี่ยนผลได้ทันที · ครั้งแรกโหลดโมเดล ~220MB แล้วเครื่องจำไว้ · รูปไม่ถูกส่งออกจากเครื่อง</div>
           <div style="font-size:11px; color:var(--muted); letter-spacing:.08em; margin-bottom:8px">โหมดสำรอง — จิ้มสีพื้น (ทำงานออฟไลน์ได้)</div>
           <button class="btn" id="magicPick" style="width:100%; justify-content:center">🎯 คลิกจิ้มสีพื้นหลังบนรูป</button>
           <div class="row" style="margin-top:8px"><label>ความไว</label><input type="range" id="magicTol" min="2" max="60" value="18"><span class="val" id="magicTolVal">18</span></div>
-          <div class="grid2">
-            <button class="chip" id="magicUndo">ถอนสีล่าสุด</button>
-            <button class="chip" id="magicReset">คืนพื้นหลัง</button>
-          </div>
+          <button class="chip" id="magicUndo" style="width:100%">ถอนสีล่าสุด</button>
           <div class="hint">งานละเอียดขึ้น: ใช้ AI ก่อน แล้วเก็บขอบด้วยเครื่องมือ <b>ยางลบ</b> เหมือนรีทัชใน Photoshop · ตั้งพื้นหลังชิ้นงานเป็น <b>โปร่งใส</b> ก่อน Export PNG</div>
         </div>
         <div class="sec">
@@ -702,7 +704,7 @@ fabric.Object.prototype.borderScaleFactor = 1.5;
 // serialize erased/baked canvas-backed images correctly
 const _imgToObject = fabric.Image.prototype.toObject;
 fabric.Image.prototype.toObject = function(props){
-  const o = _imgToObject.call(this, (props||[]).concat(['name','adj','bgColors','gifSrc']));
+  const o = _imgToObject.call(this, (props||[]).concat(['name','adj','bgColors','gifSrc','srcId']));
   const el = this._originalElement;
   if (el && el.toDataURL) o.src = el.toDataURL('image/png');
   return o;
@@ -886,7 +888,7 @@ let undoStack = [], redoStack = [], restoring = false, snapTimer = null;
 
 function serialize(){
   return JSON.stringify({ w: DW, h: DH, bgT: bgTransparent, meta: designMeta,
-    json: canvas.toJSON(['name','adj','bgColors','selectable','gifSrc']) });
+    json: canvas.toJSON(['name','adj','bgColors','selectable','gifSrc','srcId']) });
 }
 function snapshot(){
   if (restoring) return;
@@ -1084,7 +1086,7 @@ document.querySelectorAll('[data-arr]').forEach(b => b.onclick = () => {
         if (o.bgColors) c.bgColors = JSON.parse(JSON.stringify(o.bgColors));
         canvas.add(c); canvas.setActiveObject(c);
         if (o.gifSrc) c.gifSrc = o.gifSrc;
-      }, ['name','adj','bgColors','gifSrc']);
+      }, ['name','adj','bgColors','gifSrc','srcId']);
       break;
   }
   canvas.requestRenderAll(); snapshotSoon();
@@ -1146,7 +1148,7 @@ document.addEventListener('keydown', e => {
 let _clip = null;
 function copySel(){
   const a = canvas.getActiveObject(); if (!a) return false;
-  a.clone(c => { _clip = c; }, ['name','adj','bgColors','gifSrc']);
+  a.clone(c => { _clip = c; }, ['name','adj','bgColors','gifSrc','srcId']);
   try{  // best-effort: ส่ง PNG เข้าคลิปบอร์ดระบบ เอาไปวางใน LINE/PowerPoint ได้
     const url = a.toDataURL({ format:'png', multiplier:2 });
     fetch(url).then(r=>r.blob())
@@ -1167,7 +1169,7 @@ function pasteClip(){
     } else canvas.add(c);
     canvas.setActiveObject(c);
     canvas.requestRenderAll();
-  }, ['name','adj','bgColors','gifSrc']);
+  }, ['name','adj','bgColors','gifSrc','srcId']);
   return true;
 }
 document.addEventListener('paste', e => {
@@ -1378,6 +1380,8 @@ $('magicUndo').onclick = () => {
 };
 $('magicReset').onclick = () => {
   const img = getActiveImage(); if (!img) return;
+  const rec = srcRec(img);
+  if (rec){ img.setElement(copyToCanvas(rec.src)); rec.cut = rec.aiSrc = null; }   // คืนภาพก่อน AI/ยางลบ
   img.bgColors = []; rebuildFilters(img);
   toast('คืนพื้นหลังของรูปแล้ว');
 };
@@ -1415,62 +1419,370 @@ canvas.on('mouse:down', () => { /* keep magicMode until tool changes */ });
 document.addEventListener('keyup', e => { if (e.key === 'Escape'){ magicMode=false; canvas.defaultCursor='default'; } });
 
 /* =========================================================
-   AI background removal (@imgly/background-removal — isnet)
-   runs fully in-browser; model cached by the browser after first load
+   AI background removal
+   เครื่องที่มีการ์ดจอ (WebGPU) : BEN2 + รอบสองซูมเฉพาะชิ้นงาน + ล้างสีพื้นเดิมที่ติดขอบ
+   เครื่องอื่น / มือถือ           : @imgly isnet (โหมดสำรอง) + เก็บขอบแบบเดียวกัน
+   ทำงานในเบราว์เซอร์ทั้งหมด รูปไม่ถูกส่งออกจากเครื่อง
    ========================================================= */
-let _imglyMod = null;
-function loadImgly(){
-  if (!_imglyMod) _imglyMod = import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1/dist/browser.mjs');
-  return _imglyMod;
+
+/* ต้นฉบับก่อนตัด/ลบ เก็บแยกจากตัววัตถุ เพื่อให้ยังใช้ได้หลัง Undo, คัดลอก, สลับหน้า */
+const SRC_STORE = new Map();                       // srcId -> { src, aiSrc, cut }
+function srcRec(img){
+  const r = img && img.srcId && SRC_STORE.get(img.srcId);
+  const el = img && img._originalElement;
+  return (r && el && r.src.width === elW(el) && r.src.height === elH(el)) ? r : null;
 }
+function ensureSrcRec(img){
+  let r = srcRec(img);
+  if (!r){
+    img.srcId = 's' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+    r = { src: copyToCanvas(img._originalElement), aiSrc: null, cut: null };
+    SRC_STORE.set(img.srcId, r);
+  }
+  return r;
+}
+function elW(el){ return el.naturalWidth || el.width; }
+function elH(el){ return el.naturalHeight || el.height; }
+function copyToCanvas(el){
+  const c = document.createElement('canvas'); c.width = elW(el); c.height = elH(el);
+  c.getContext('2d').drawImage(el, 0, 0);
+  return c;
+}
+
+const BEN = {
+  url: 'https://huggingface.co/onnx-community/BEN2-ONNX/resolve/c552aa82688edce09f0ac9d2e31ad53d9d629010/onnx/model_fp16.onnx',
+  bytes: 219121675,
+  mean: [0.485, 0.456, 0.406], std: [0.229, 0.224, 0.225]
+};
+const ORT_BASE = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
+const AI_CACHE = 'tesr-forge-ai-v1';
+const AI_N = 1024;                                 // ขนาด input ของโมเดล
+let _ort = null, _benSess = null, _benIdle = null, _benBad = false, _imglyMod = null;
+
+async function canUseBen(){
+  if (_benBad || !navigator.gpu) return false;
+  const ua = navigator.userAgent;                  // มือถือ/แท็บเล็ต RAM ไม่พอสำหรับโมเดลใหญ่
+  if (/Android|iPhone|iPad|Mobile/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return false;
+  if (navigator.deviceMemory && navigator.deviceMemory < 4) return false;
+  try{
+    const a = await navigator.gpu.requestAdapter({ powerPreference:'high-performance' });
+    return !!a && a.features.has('shader-f16') && a.limits.maxStorageBuffersPerShaderStage >= 8;
+  } catch(e){ return false; }
+}
+
+async function fetchModel(onProgress){
+  let cache = null;
+  try{
+    cache = await caches.open(AI_CACHE);
+    const hit = await cache.match(BEN.url);
+    if (hit){
+      const b = new Uint8Array(await hit.arrayBuffer());
+      if (b.length === BEN.bytes) return b;
+      await cache.delete(BEN.url);
+    }
+  } catch(e){ cache = null; }
+  const res = await fetch(BEN.url);
+  if (!res.ok) throw new Error('model download ' + res.status);
+  const buf = new Uint8Array(BEN.bytes), rd = res.body.getReader();
+  let n = 0;
+  for (;;){
+    const { done, value } = await rd.read();
+    if (done) break;
+    if (n + value.length > BEN.bytes) throw new Error('model size mismatch');
+    buf.set(value, n); n += value.length;
+    onProgress(n / BEN.bytes);
+  }
+  if (n !== BEN.bytes) throw new Error('model download incomplete');
+  if (cache) try{ await cache.put(BEN.url, new Response(new Blob([buf]))); } catch(e){ /* พื้นที่ไม่พอ: รอบหน้าโหลดใหม่ */ }
+  return buf;
+}
+async function getBenSession(status){
+  clearTimeout(_benIdle);
+  if (_benSess) return _benSess;
+  status('กำลังเตรียม AI…');
+  if (!_ort){
+    _ort = await import(ORT_BASE + 'ort.webgpu.min.mjs');
+    _ort.env.wasm.wasmPaths = ORT_BASE;
+    _ort.env.logLevel = 'error';
+    if (_ort.env.webgpu) _ort.env.webgpu.powerPreference = 'high-performance';
+  }
+  const bytes = await fetchModel(p => status(`โหลดโมเดล AI ${Math.round(p*100)}% (ครั้งแรกครั้งเดียว)`));
+  status('กำลังเตรียม AI…');
+  _benSess = await _ort.InferenceSession.create(bytes, { executionProviders:['webgpu'] });
+  return _benSess;
+}
+function releaseBenLater(){                        // ไม่ใช้ 2 นาที คืนแรมการ์ดจอให้เครื่อง
+  clearTimeout(_benIdle);
+  _benIdle = setTimeout(dropBen, 120000);
+}
+function dropBen(){
+  const s = _benSess; _benSess = null;
+  if (s) Promise.resolve(s.release()).catch(() => {});
+}
+
+/* รันโมเดลบนพื้นที่ rect ของรูป -> alpha 1024×1024 (0..1) */
+async function benAlpha(sess, src, rect){
+  const N = AI_N, P = N * N;
+  const c = document.createElement('canvas'); c.width = c.height = N;
+  const x = c.getContext('2d', { willReadFrequently:true });
+  x.fillStyle = '#fff'; x.fillRect(0, 0, N, N);    // ส่วนที่โปร่งใสอยู่แล้วให้ AI เห็นเป็นพื้นขาว
+  x.imageSmoothingQuality = 'high';
+  x.drawImage(src, rect.x, rect.y, rect.w, rect.h, 0, 0, N, N);
+  const d = x.getImageData(0, 0, N, N).data, f = new Float32Array(3 * P);
+  for (let k = 0; k < 3; k++){
+    const m = BEN.mean[k], s = BEN.std[k];
+    for (let i = 0, j = k; i < P; i++, j += 4) f[k*P + i] = (d[j]/255 - m) / s;
+  }
+  const t = new _ort.Tensor('float32', f, [1, 3, N, N]);
+  const out = await sess.run({ [sess.inputNames[0]]: t });
+  const o = out[sess.outputNames[0]];
+  const v = Float32Array.from(await o.getData());
+  t.dispose(); o.dispose();
+  // การ์ดจอบางรุ่นคำนวณเพี้ยนแบบไม่แจ้ง error: ผลที่ถูกต้องเกือบทุกพิกเซลต้องใกล้ 0 หรือ 1
+  let mid = 0;
+  for (let i = 0; i < P; i++){
+    if (!(v[i] >= -0.01 && v[i] <= 1.01)) throw new Error('bad gpu output');
+    if (v[i] > 0.1 && v[i] < 0.9) mid++;
+  }
+  if (mid / P > 0.4) throw new Error('bad gpu output');
+  return { a: v, w: N, h: N, rect };
+}
+
+/* แยกชิ้น: ทุกพิกเซลที่มีเนื้อผูกกับชิ้นที่ใกล้ที่สุด แล้วตัดฝุ่น (หรือเก็บเฉพาะชิ้นหลัก) */
+function keepPieces(map, mainOnly){
+  const { a, w, h } = map, P = w * h;
+  const lab = new Int32Array(P), q = new Int32Array(P), area = [0];
+  const grow = (seed, lo) => {                     // flood fill ชิ้นใหม่จาก seed
+    const id = area.length; area.push(0);
+    let s = 0, e = 0; q[e++] = seed; lab[seed] = id;
+    while (s < e){
+      const i = q[s++], x = i % w; area[id]++;
+      if (x > 0     && !lab[i-1] && a[i-1] > lo){ lab[i-1] = id; q[e++] = i-1; }
+      if (x < w - 1 && !lab[i+1] && a[i+1] > lo){ lab[i+1] = id; q[e++] = i+1; }
+      if (i >= w    && !lab[i-w] && a[i-w] > lo){ lab[i-w] = id; q[e++] = i-w; }
+      if (i < P - w && !lab[i+w] && a[i+w] > lo){ lab[i+w] = id; q[e++] = i+w; }
+    }
+  };
+  for (let i = 0; i < P; i++) if (!lab[i] && a[i] > 0.5) grow(i, 0.5);
+  let main = 0;
+  for (let k = 1; k < area.length; k++) if (!main || area[k] > area[main]) main = k;
+  if (!main) return null;                          // ไม่พบวัตถุ
+  const cores = area.length;
+  let s = 0, e = 0;                                // ขยายขอบจาง ๆ ออกจากทุกชิ้นพร้อมกัน
+  for (let i = 0; i < P; i++) if (lab[i]) q[e++] = i;
+  while (s < e){
+    const i = q[s++], x = i % w, id = lab[i];
+    if (x > 0     && !lab[i-1] && a[i-1] > 0.05){ lab[i-1] = id; q[e++] = i-1; }
+    if (x < w - 1 && !lab[i+1] && a[i+1] > 0.05){ lab[i+1] = id; q[e++] = i+1; }
+    if (i >= w    && !lab[i-w] && a[i-w] > 0.05){ lab[i-w] = id; q[e++] = i-w; }
+    if (i < P - w && !lab[i+w] && a[i+w] > 0.05){ lab[i+w] = id; q[e++] = i+w; }
+  }
+  for (let i = 0; i < P; i++) if (!lab[i] && a[i] > 0.05) grow(i, 0.05);
+  const min = area[main] * 0.003;
+  const ok = area.map((n, k) => k > 0 && (mainOnly ? k === main : n >= min || (k < cores && n >= min)));
+  const out = new Float32Array(P);
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let i = 0; i < P; i++) if (ok[lab[i]]){
+    out[i] = a[i];
+    if (a[i] > 0.35){
+      const x = i % w, y = (i / w) | 0;
+      if (x < x0) x0 = x; if (x > x1) x1 = x;
+      if (y < y0) y0 = y; if (y > y1) y1 = y;
+    }
+  }
+  return { a: out, w, h, rect: map.rect, box: { x0, y0, x1: x1 + 1, y1: y1 + 1 } };
+}
+
+/* อ่านค่า alpha ที่พิกัดพิกเซลจริงของรูป (bilinear) ทีละแถว */
+function alphaRow(map, y, W, out){
+  const { a, w, h, rect } = map;
+  out.fill(0);
+  if (y < rect.y || y >= rect.y + rect.h) return;
+  const fy = Math.min(h - 1, Math.max(0, (y + 0.5 - rect.y) * h / rect.h - 0.5));
+  const y0 = fy | 0, y1 = Math.min(h - 1, y0 + 1), ty = fy - y0, r0 = y0 * w, r1 = y1 * w;
+  const xs = Math.max(0, rect.x), xe = Math.min(W, rect.x + rect.w), kx = w / rect.w;
+  for (let x = xs; x < xe; x++){
+    const fx = Math.min(w - 1, Math.max(0, (x + 0.5 - rect.x) * kx - 0.5));
+    const x0 = fx | 0, x1 = x0 + 1 < w ? x0 + 1 : x0, tx = fx - x0;
+    const t = a[r0+x0] + (a[r0+x1] - a[r0+x0]) * tx, b = a[r1+x0] + (a[r1+x1] - a[r1+x0]) * tx;
+    const v = (t + (b - t) * ty - 0.05) / 0.9;     // ดึงค่าเกือบ 0/1 ให้สุด ขอบจึงไม่มีหมอก
+    out[x] = v <= 0 ? 0 : v >= 1 ? 1 : v;
+  }
+}
+
+/* box blur แยกแกน (ขอบภาพใช้ค่าซ้ำ) */
+function boxBlur(src, w, h, r){
+  const tmp = new Float32Array(src.length), out = new Float32Array(src.length), k = 1 / (2*r + 1);
+  for (let y = 0; y < h; y++){
+    const o = y * w; let s = src[o] * (r + 1);
+    for (let i = 1; i <= r; i++) s += src[o + Math.min(w-1, i)];
+    for (let x = 0; x < w; x++){
+      tmp[o+x] = s * k;
+      s += src[o + Math.min(w-1, x+r+1)] - src[o + Math.max(0, x-r)];
+    }
+  }
+  const s = new Float32Array(w);
+  for (let x = 0; x < w; x++) s[x] = tmp[x] * (r + 1);
+  for (let i = 1; i <= r; i++){ const o = Math.min(h-1, i) * w; for (let x = 0; x < w; x++) s[x] += tmp[o+x]; }
+  for (let y = 0; y < h; y++){
+    const o = y * w, p = Math.min(h-1, y+r+1) * w, m = Math.max(0, y-r) * w;
+    for (let x = 0; x < w; x++){ out[o+x] = s[x] * k; s[x] += tmp[p+x] - tmp[m+x]; }
+  }
+  return out;
+}
+
+/* ประกอบภาพจริง: ใส่ alpha + คำนวณสีเนื้อวัตถุที่ขอบใหม่ ไม่ให้สีพื้นหลังเดิมติดมา */
+function composeCut(src, map){
+  const W = src.width, H = src.height, k = Math.min(1, 1400 / Math.max(W, H));
+  const w = Math.max(1, Math.round(W*k)), h = Math.max(1, Math.round(H*k)), P = w * h;
+  const sc = document.createElement('canvas'); sc.width = w; sc.height = h;
+  const sx = sc.getContext('2d', { willReadFrequently:true });
+  sx.imageSmoothingQuality = 'high'; sx.drawImage(src, 0, 0, w, h);
+  const sd = sx.getImageData(0, 0, w, h).data;
+  const A = new Float32Array(P), row = new Float32Array(w);
+  const smap = { ...map, rect: { x: map.rect.x*k, y: map.rect.y*k, w: map.rect.w*k, h: map.rect.h*k } };
+  smap.rect.x = Math.round(smap.rect.x); smap.rect.y = Math.round(smap.rect.y);
+  smap.rect.w = Math.max(1, Math.round(smap.rect.w)); smap.rect.h = Math.max(1, Math.round(smap.rect.h));
+  for (let y = 0; y < h; y++){ alphaRow(smap, y, w, row); A.set(row, y*w); }
+  const r1 = Math.max(4, Math.round(w/34)), r2 = Math.max(2, Math.round(w/340)), E = 1e-4;
+  const bA1 = boxBlur(A, w, h, r1), bA2 = boxBlur(A, w, h, r2), F = [], B = [];
+  for (let c = 0; c < 3; c++){
+    const fa = new Float32Array(P), ba = new Float32Array(P);
+    for (let i = 0, j = c; i < P; i++, j += 4){ const v = sd[j]; fa[i] = v*A[i]; ba[i] = v*(1-A[i]); }
+    const f1 = boxBlur(fa, w, h, r1), b1 = boxBlur(ba, w, h, r1);
+    for (let i = 0, j = c; i < P; i++, j += 4){
+      const al = A[i], f = f1[i]/(bA1[i]+E), b = b1[i]/(1-bA1[i]+E);
+      let v = f + al*(sd[j] - al*f - (1-al)*b); v = v < 0 ? 0 : v > 255 ? 255 : v;
+      fa[i] = v*al; ba[i] = b*(1-al);
+    }
+    const f2 = boxBlur(fa, w, h, r2), b2 = boxBlur(ba, w, h, r2);
+    for (let i = 0; i < P; i++){ f2[i] /= bA2[i]+E; b2[i] /= 1-bA2[i]+E; }
+    F.push(f2); B.push(b2);
+  }
+  const out = document.createElement('canvas'); out.width = W; out.height = H;
+  const ox = out.getContext('2d'), sctx = src.getContext('2d'), STEP = 512, line = new Float32Array(W);
+  for (let ty = 0; ty < H; ty += STEP){            // ทำทีละแถบ รูปใหญ่จะไม่กินแรมก้อนเดียว
+    const th = Math.min(STEP, H - ty), im = sctx.getImageData(0, ty, W, th), d = im.data;
+    for (let y = 0; y < th; y++){
+      alphaRow(map, ty + y, W, line);
+      const fy = Math.min(h-1, Math.max(0, (ty+y+0.5)*h/H - 0.5)), y0 = fy|0, y1 = Math.min(h-1, y0+1), vy = fy-y0;
+      for (let x = 0, j = y*W*4; x < W; x++, j += 4){
+        const al = line[x];
+        if (al === 0){ d[j+3] = 0; continue; }
+        if (al === 1) continue;
+        const fx = Math.min(w-1, Math.max(0, (x+0.5)*w/W - 0.5)), x0 = fx|0, x1 = Math.min(w-1, x0+1), vx = fx-x0;
+        const a0 = y0*w+x0, a1 = y0*w+x1, b0 = y1*w+x0, b1 = y1*w+x1;
+        const w00 = (1-vx)*(1-vy), w10 = vx*(1-vy), w01 = (1-vx)*vy, w11 = vx*vy;
+        for (let c = 0; c < 3; c++){
+          const f = F[c][a0]*w00 + F[c][a1]*w10 + F[c][b0]*w01 + F[c][b1]*w11;
+          const b = B[c][a0]*w00 + B[c][a1]*w10 + B[c][b0]*w01 + B[c][b1]*w11;
+          d[j+c] = f + al*(d[j+c] - al*f - (1-al)*b);   // Uint8Clamped ตัดช่วง 0..255 ให้เอง
+        }
+        d[j+3] = Math.round(d[j+3] * al);
+      }
+    }
+    ox.putImageData(im, 0, ty);
+  }
+  return out;
+}
+
+async function cutWithBen(src, status){
+  const W = src.width, H = src.height;
+  const sess = await getBenSession(status);
+  status('AI กำลังหาวัตถุ…');
+  const m1 = await benAlpha(sess, src, { x:0, y:0, w:W, h:H });
+  const p1 = keepPieces(m1, false);
+  if (!p1) return null;
+  // วัตถุเล็กในเฟรม -> ซูมเฉพาะส่วนนั้นแล้วให้ AI ดูอีกรอบ ได้ขอบและรูเล็ก ๆ คมขึ้น
+  const b = p1.box, sx = W/p1.w, sy = H/p1.h;
+  const pad = 0.08 * Math.max((b.x1-b.x0)*sx, (b.y1-b.y0)*sy) + 8;
+  const x = Math.max(0, Math.floor(b.x0*sx - pad)), y = Math.max(0, Math.floor(b.y0*sy - pad));
+  const rect = { x, y, w: Math.min(W, Math.ceil(b.x1*sx + pad)) - x, h: Math.min(H, Math.ceil(b.y1*sy + pad)) - y };
+  if (rect.w * rect.h < 0.72 * W * H && rect.w > 16 && rect.h > 16){
+    status('ซูมเก็บรายละเอียด…');
+    const m2 = await benAlpha(sess, src, rect);
+    if (agreement(p1, m2, W, H) > 0.85) return m2; // สองรอบเห็นตรงกันจึงใช้ผลที่ละเอียดกว่า
+  }
+  return m1;
+}
+/* IoU ของรอบแรกกับรอบสองภายในกรอบซูม */
+function agreement(p1, m2, W, H){
+  let inter = 0, uni = 0; const r = m2.rect;
+  for (let y = 0; y < m2.h; y += 4) for (let x = 0; x < m2.w; x += 4){
+    const px = Math.min(p1.w-1, ((r.x + (x+0.5)*r.w/m2.w) * p1.w / W) | 0);
+    const py = Math.min(p1.h-1, ((r.y + (y+0.5)*r.h/m2.h) * p1.h / H) | 0);
+    const u = p1.a[py*p1.w + px] > 0.5, v = m2.a[y*m2.w + x] > 0.5;
+    if (u && v) inter++; if (u || v) uni++;
+  }
+  return uni ? inter/uni : 0;
+}
+async function cutWithImgly(src, status){
+  status('กำลังเตรียม AI…');
+  if (!_imglyMod) _imglyMod = import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1/dist/browser.mjs').catch(e => { _imglyMod = null; throw e; });
+  const mod = await _imglyMod, removeBackground = mod.removeBackground || mod.default;
+  const W = src.width, H = src.height, k = Math.min(1, 1600 / Math.max(W, H));
+  const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(W*k)); c.height = Math.max(1, Math.round(H*k));
+  const x = c.getContext('2d', { willReadFrequently:true });
+  x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+  x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, c.width, c.height);
+  const blob = await new Promise(r => c.toBlob(r, 'image/png'));
+  status('AI กำลังตัดพื้นหลัง…');
+  const out = await removeBackground(blob, {
+    model: 'isnet', output: { format:'image/png', quality:1 },
+    progress: (key, cur, tot) => status(key && key.startsWith('fetch') && tot
+      ? `โหลดโมเดล AI ${Math.round(cur/tot*100)}% (ครั้งแรกครั้งเดียว)` : 'AI กำลังตัดพื้นหลัง…')
+  });
+  const bmp = await createImageBitmap(out);
+  x.clearRect(0, 0, c.width, c.height); x.drawImage(bmp, 0, 0, c.width, c.height); bmp.close();
+  const d = x.getImageData(0, 0, c.width, c.height).data, a = new Float32Array(c.width * c.height);
+  for (let i = 0, j = 3; i < a.length; i++, j += 4) a[i] = d[j]/255;
+  return { a, w: c.width, h: c.height, rect: { x:0, y:0, w:W, h:H } };
+}
+
+let keepMode = 'all';                              // all = ทุกชิ้น, main = เฉพาะชิ้นหลัก
+function applyCut(img, rec){
+  const p = keepPieces(rec.cut, keepMode === 'main');
+  if (!p) return false;
+  img.setElement(composeCut(rec.aiSrc, p));
+  img.bgColors = [];                               // ล้างโหมดจิ้มสีเดิม
+  rebuildFilters(img);                             // ใส่การปรับสีของผู้ใช้กลับ
+  return true;
+}
+document.querySelectorAll('[data-keep]').forEach(b => b.onclick = () => {
+  keepMode = b.dataset.keep;
+  document.querySelectorAll('[data-keep]').forEach(x => x.classList.toggle('on', x === b));
+  const img = getActiveImage(), rec = srcRec(img);
+  if (rec && rec.cut) applyCut(img, rec);          // ตัดไว้แล้ว: เปลี่ยนผลทันที ไม่ต้องรัน AI ใหม่
+});
+
 $('aiRemove').onclick = async () => {
-  let img = getActiveImage() || topImage();   // ไม่ได้เลือก = ใช้รูปบนสุดให้อัตโนมัติ
+  const img = getActiveImage() || topImage();      // ไม่ได้เลือก = ใช้รูปบนสุดให้อัตโนมัติ
   if (!img){ toast('ยังไม่มีรูปในงาน — อัปโหลดรูปก่อน'); return; }
   canvas.setActiveObject(img); canvas.requestRenderAll();
-  const btn = $('aiRemove');
-  const orig = btn.textContent;
+  const btn = $('aiRemove'), orig = btn.textContent, status = t => { btn.textContent = t; };
   btn.disabled = true;
   try{
-    btn.textContent = 'กำลังโหลดโมเดล AI…';
-    const mod = await loadImgly();
-    const removeBackground = mod.removeBackground || mod.default;
-
-    // ส่งพิกเซลต้นฉบับให้ AI (การปรับสีของผู้ใช้จะถูกใส่กลับหลังตัดเสร็จ)
-    const el = img._originalElement;
-    const sw = el.width || el.naturalWidth, sh = el.height || el.naturalHeight;
-    const c = document.createElement('canvas'); c.width = sw; c.height = sh;
-    c.getContext('2d').drawImage(el, 0, 0);
-    const blob = await new Promise(r => c.toBlob(r, 'image/png'));
-
-    btn.textContent = 'AI กำลังตัดพื้นหลัง…';
-    const out = await removeBackground(blob, {
-      model: 'isnet',                         // โมเดลความละเอียดเต็ม คุณภาพสูงสุด
-      output: { format: 'image/png', quality: 1 },
-      progress: (key, cur, tot) => {
-        if (key && key.startsWith('fetch') && tot) btn.textContent = `โหลดโมเดล AI ${Math.round(cur/tot*100)}%`;
-        else btn.textContent = 'AI กำลังตัดพื้นหลัง…';
-      }
-    });
-
-    if (!img._restoreSrc) img._restoreSrc = c;   // เก็บภาพก่อนตัด ไว้ให้แปรง "คืนกลับ" ใช้
-    const url = URL.createObjectURL(out);
-    await new Promise((res, rej) => {
-      const ni = new Image();
-      ni.onload = () => {
-        const nc = document.createElement('canvas'); nc.width = ni.width; nc.height = ni.height;
-        nc.getContext('2d').drawImage(ni, 0, 0);
-        img.setElement(nc);
-        img.bgColors = [];              // ล้างโหมดจิ้มสีเดิม
-        rebuildFilters(img);            // ใส่การปรับสีของผู้ใช้กลับบนรูปที่ตัดแล้ว
-        URL.revokeObjectURL(url);
-        res();
-      };
-      ni.onerror = rej;
-      ni.src = url;
-    });
-    canvas.requestRenderAll();
-    snapshotSoon();
-    toast('ตัดพื้นหลังด้วย AI สำเร็จ — ส่วนไหนหาย/เกิน ใช้เครื่องมือยางลบ โหมด "คืนกลับ/ลบออก" เก็บงานต่อได้');
+    const rec = ensureSrcRec(img);
+    // เคยตัดแล้วกดซ้ำ = เริ่มจากภาพก่อนตัด · ยังไม่เคย = ใช้ภาพปัจจุบัน (รวมที่ยางลบไว้)
+    const src = rec.cut ? rec.aiSrc : copyToCanvas(img._originalElement);
+    let cut, backup = !(await canUseBen());
+    if (!backup){
+      try{ cut = await cutWithBen(src, status); }
+      catch(err){
+        console.warn('BEN2 failed, using backup model:', err);
+        if (!/download|fetch|network/i.test(String(err && err.message || err))) _benBad = true;
+        dropBen(); backup = true;
+      } finally { if (_benSess) releaseBenLater(); }
+    }
+    if (backup) cut = await cutWithImgly(src, status);
+    if (!canvas.getObjects().includes(img)){ toast('รูปนี้ถูกเปลี่ยนระหว่างที่ AI ทำงาน — กดลบพื้นหลังอีกครั้ง'); return; }
+    if (!cut || !keepPieces(cut, false)){ toast('AI หาวัตถุในรูปนี้ไม่เจอ — ลองครอบตัดให้วัตถุใหญ่ขึ้น หรือใช้โหมดจิ้มสี'); return; }
+    status('เก็บขอบ…');
+    await new Promise(r => setTimeout(r, 30));     // ให้ปุ่มอัปเดตข้อความก่อนคำนวณ
+    rec.aiSrc = src; rec.cut = cut;
+    applyCut(img, rec);
+    toast(backup ? 'ตัดพื้นหลังแล้ว (โหมดสำรอง — เครื่องนี้ใช้ AI ตัวละเอียดไม่ได้) เก็บงานต่อด้วยยางลบได้'
+                 : 'ตัดพื้นหลังเสร็จแล้ว — มีชิ้นเกินกด "เฉพาะชิ้นหลัก" · ส่วนไหนหายใช้ยางลบโหมด "คืนกลับ"');
   } catch(err){
     console.error('AI remove failed:', err);
     toast('AI ใช้ไม่ได้ตอนนี้ — ต้องออนไลน์ครั้งแรกเพื่อโหลดโมเดล ระหว่างนี้ใช้โหมดจิ้มสีแทนได้');
@@ -1488,7 +1800,7 @@ $('eraseSize').oninput = e => $('eraseSizeVal').textContent = e.target.value;
 document.querySelectorAll('[data-emode]').forEach(b => b.onclick = () => {
   eraseKind = b.dataset.emode;
   document.querySelectorAll('[data-emode]').forEach(x => x.classList.toggle('on', x === b));
-  if (eraseKind === 'restore' && activeEraseImage && !activeEraseImage._restoreSrc)
+  if (eraseKind === 'restore' && activeEraseImage && !srcRec(activeEraseImage))
     toast('รูปนี้ยังไม่เคยถูกลบพื้น/ยางลบ — ไม่มีอะไรให้คืน');
 });
 
@@ -1512,7 +1824,7 @@ function eraseStroke(img, from, to, size){
   const scale = (Math.abs(img.scaleX)+Math.abs(img.scaleY))/2 || 1;
   const r = (size/scale)/2;
   if (eraseKind === 'restore'){
-    const bak = img._restoreSrc;
+    const bak = srcRec(img)?.src;
     if (bak){
       const steps = Math.max(1, Math.ceil(Math.hypot(b.x-a.x, b.y-a.y) / Math.max(2, r*0.6)));
       for (let i = 0; i <= steps; i++){
@@ -1555,12 +1867,7 @@ function bakeOnce(){
   if (bakedFor !== activeEraseImage || !(activeEraseImage._originalElement||{}).getContext){
     bakeImage(activeEraseImage); bakedFor = activeEraseImage;
   }
-  if (!activeEraseImage._restoreSrc){   // เก็บ backup ก่อนยางลบครั้งแรก ให้โหมด "คืนกลับ" ใช้
-    const oe = activeEraseImage._originalElement;
-    const bcv = document.createElement('canvas'); bcv.width = oe.width; bcv.height = oe.height;
-    bcv.getContext('2d').drawImage(oe, 0, 0);
-    activeEraseImage._restoreSrc = bcv;
-  }
+  ensureSrcRec(activeEraseImage);   // เก็บต้นฉบับก่อนยางลบครั้งแรก ให้โหมด "คืนกลับ" ใช้
 }
 
 /* =========================================================
@@ -1607,7 +1914,7 @@ function exitCrop(apply){
         left: rect.left + rect.getScaledWidth()/2,
         top:  rect.top  + rect.getScaledHeight()/2,
         originX: 'center', originY: 'center' });
-      delete img._restoreSrc;   // ภาพเปลี่ยนขนาด backup เดิมใช้ไม่ได้แล้ว
+      delete img.srcId;   // ภาพเปลี่ยนขนาด ต้นฉบับเดิมใช้ไม่ได้แล้ว
       rebuildFilters(img);
       toast('ครอบตัดแล้ว');
     }
