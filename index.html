@@ -82,6 +82,7 @@ header::after{
 .btn:hover{border-color:var(--gold-dim); color:#fff}
 .btn.primary{background:var(--crimson); border-color:var(--crimson-hi); font-weight:600}
 .btn.primary:hover{background:var(--crimson-hi)}
+.btn.on{border-color:var(--gold); color:var(--gold)}
 .btn.icon{padding:7px 8px}
 .btn:disabled{opacity:.35; pointer-events:none}
 .btn svg{width:15px; height:15px}
@@ -113,9 +114,9 @@ main{display:grid; grid-template-columns:1fr 292px; min-height:0}
 #canvasHolder{box-shadow:0 8px 40px rgba(0,0,0,.6), 0 0 0 1px var(--line); position:relative}
 #canvasHolder.transparent .canvas-container{
   background-image:
-    linear-gradient(45deg,#2a2a2e 25%,transparent 25%,transparent 75%,#2a2a2e 75%),
-    linear-gradient(45deg,#2a2a2e 25%,transparent 25%,transparent 75%,#2a2a2e 75%);
-  background-size:16px 16px; background-position:0 0,8px 8px; background-color:#1e1e22;
+    linear-gradient(45deg,#bdbdc3 25%,transparent 25%,transparent 75%,#bdbdc3 75%),
+    linear-gradient(45deg,#bdbdc3 25%,transparent 25%,transparent 75%,#bdbdc3 75%);
+  background-size:20px 20px; background-position:0 0,10px 10px; background-color:#eeeef0;
 }
 #dropHint{
   position:absolute; inset:0; display:none; align-items:center; justify-content:center;
@@ -171,6 +172,7 @@ main{display:grid; grid-template-columns:1fr 292px; min-height:0}
 }
 .chip:hover{border-color:var(--gold-dim)}
 .chip.on{border-color:var(--gold); color:var(--gold)}
+.modal select,.modal input{min-width:0}
 .hint{font-size:11.5px; color:var(--muted); line-height:1.5; margin-top:6px}
 .hint b{color:var(--gold)}
 
@@ -341,7 +343,7 @@ main{display:grid; grid-template-columns:1fr 292px; min-height:0}
     </div>
     <label>พื้นหลัง</label>
     <input type="color" id="bgColor" value="#ffffff" title="สีพื้นหลังชิ้นงาน">
-    <button class="btn" id="bgTransparent" title="พื้นหลังโปร่งใส (PNG)">โปร่งใส</button>
+    <button class="btn" id="bgTransparent" title="สลับพื้นใส / พื้นสี (ลายตาราง = ไม่มีพื้นหลัง)">โปร่งใส</button>
   </div>
   <div class="spacer"></div>
   <div class="hgroup">
@@ -463,12 +465,13 @@ main{display:grid; grid-template-columns:1fr 292px; min-height:0}
             <button class="chip" id="aiOther">🔄 ลองอีกแบบ</button>
             <button class="chip" id="magicReset">↩ คืนพื้นหลัง</button>
           </div>
-          <div class="hint" style="margin:6px 0 12px">AI หาวัตถุ ซูมเก็บรายละเอียด แล้วล้างสีพื้นเดิมออกจากขอบให้ · ยังไม่ถูกใจกด <b>ลองอีกแบบ</b> (AI อีกตัว ถนัดคนละแนว) · มีของอื่นติดมากด <b>เฉพาะชิ้นหลัก</b> · ครั้งแรกโหลดโมเดล ~190MB แล้วเครื่องจำไว้ · รูปไม่ถูกส่งออกจากเครื่อง</div>
+          <button class="btn" id="dlCut" style="width:100%; justify-content:center; margin-top:6px; border-color:var(--gold); color:var(--gold)">⬇ โหลดรูปพื้นใส (PNG)</button>
+          <div class="hint" style="margin:6px 0 12px">AI หาวัตถุ ซูมเก็บรายละเอียด แล้วล้างสีพื้นเดิมออกจากขอบให้ · ยังไม่ถูกใจกด <b>ลองอีกแบบ</b> (AI อีกตัว ถนัดคนละแนว) · มีของอื่นติดมากด <b>เฉพาะชิ้นหลัก</b> · <b>โหลดรูปพื้นใส</b> ได้ไฟล์ขนาดเต็มเฉพาะตัวสินค้า · ครั้งแรกโหลดโมเดล ~190MB แล้วเครื่องจำไว้ · รูปไม่ถูกส่งออกจากเครื่อง</div>
           <div style="font-size:11px; color:var(--muted); letter-spacing:.08em; margin-bottom:8px">โหมดสำรอง — จิ้มสีพื้น (ทำงานออฟไลน์ได้)</div>
           <button class="btn" id="magicPick" style="width:100%; justify-content:center">🎯 คลิกจิ้มสีพื้นหลังบนรูป</button>
           <div class="row" style="margin-top:8px"><label>ความไว</label><input type="range" id="magicTol" min="2" max="60" value="18"><span class="val" id="magicTolVal">18</span></div>
           <button class="chip" id="magicUndo" style="width:100%">ถอนสีล่าสุด</button>
-          <div class="hint">งานละเอียดขึ้น: ใช้ AI ก่อน แล้วเก็บขอบด้วยเครื่องมือ <b>ยางลบ</b> เหมือนรีทัชใน Photoshop · ตั้งพื้นหลังชิ้นงานเป็น <b>โปร่งใส</b> ก่อน Export PNG</div>
+          <div class="hint">งานละเอียดขึ้น: ใช้ AI ก่อน แล้วเก็บขอบด้วยเครื่องมือ <b>ยางลบ</b> เหมือนรีทัชใน Photoshop · ลายตารางสีเทาคือส่วนที่ <b>โปร่งใส</b> ไม่มีพื้นหลัง</div>
         </div>
         <div class="sec">
           <h3>ฟิลเตอร์ด่วน</h3>
@@ -664,6 +667,7 @@ main{display:grid; grid-template-columns:1fr 292px; min-height:0}
         <option value="webm">วิดีโอ MP4/WebM — สไลด์ทุกหน้าเป็นคลิป (GIF ขยับ)</option>
       </select>
     </div>
+    <div class="hint" id="expClearNote" style="display:none; margin:-2px 0 10px; color:var(--gold)"></div>
     <div class="row" id="expScaleRow"><label>ขนาด</label>
       <select id="expScale" style="flex:1">
         <option value="1">1× — เท่าชิ้นงาน</option>
@@ -872,17 +876,29 @@ $('applySize').onclick = () => {
 };
 
 /* ---------- background ---------- */
-$('bgColor').oninput = e => {
-  bgTransparent = false; holder.classList.remove('transparent');
-  canvas.setBackgroundColor(e.target.value, () => canvas.requestRenderAll());
-  snapshotSoon();
-};
-$('bgTransparent').onclick = () => {
-  bgTransparent = !bgTransparent;
+function syncTransparentUI(){
   holder.classList.toggle('transparent', bgTransparent);
-  canvas.setBackgroundColor(bgTransparent ? '' : $('bgColor').value, () => canvas.requestRenderAll());
-  toast(bgTransparent ? 'พื้นหลังโปร่งใส — Export เป็น PNG' : 'กลับมาใช้สีพื้นหลัง');
+  $('bgTransparent').classList.toggle('on', bgTransparent);
+}
+function setPageTransparent(on){
+  bgTransparent = on;
+  syncTransparentUI();
+  canvas.setBackgroundColor(on ? '' : $('bgColor').value, () => canvas.requestRenderAll());
   snapshotSoon();
+}
+/* หน้างานยังเป็นพื้นขาวเริ่มต้นและมีแต่รูป = กำลังตัดรูปอยู่ ให้พื้นใสตามทันที
+   ถ้าตั้งสีพื้นเอง หรือวางกรอบ/ข้อความไว้แล้ว ถือว่าเป็นงานออกแบบ ไม่ไปเปลี่ยนสีพื้นให้ */
+function autoTransparent(){
+  if (bgTransparent) return true;
+  const white = /^(#fff|#ffffff|white|rgb\(255, ?255, ?255\))$/i.test(String(canvas.backgroundColor || ''));
+  if (!white || canvas.getObjects().some(o => o.type !== 'image')) return false;
+  setPageTransparent(true);
+  return true;
+}
+$('bgColor').oninput = () => setPageTransparent(false);
+$('bgTransparent').onclick = () => {
+  setPageTransparent(!bgTransparent);
+  toast(bgTransparent ? 'พื้นใสแล้ว — ลายตารางคือส่วนที่ไม่มีพื้นหลัง · Export เป็น PNG' : 'กลับมาใช้สีพื้นหลัง');
 };
 
 /* ---------- undo / redo ---------- */
@@ -909,7 +925,7 @@ function restore(s){
   const d = JSON.parse(s);
   DW = d.w; DH = d.h; bgTransparent = d.bgT;
   designMeta = d.meta || { label:`${d.w}×${d.h} px`, phys:'' };
-  holder.classList.toggle('transparent', bgTransparent);
+  syncTransparentUI();
   canvas.loadFromJSON(d.json, () => {
     applyZoom(zoom);
     updateSizeStatus();
@@ -1413,6 +1429,7 @@ canvas.on('mouse:down', opt => {
   const color = pickColorFromImage(target, canvas.getPointer(opt.e));
   if (!color){ toast('จิ้มบนตัวรูปเท่านั้น'); return; }
   target.bgColors = target.bgColors || [];
+  if (!target.bgColors.length) autoTransparent();
   target.bgColors.push({ color, distance: (target.adj?.tol ?? 0.18) });
   canvas.setActiveObject(target);
   rebuildFilters(target);
@@ -1823,11 +1840,14 @@ async function runAI(btn, pickEngine){
     if (!keepPieces(cut, false)){ toast('AI หาวัตถุในรูปนี้ไม่เจอ — ลองครอบตัดให้วัตถุใหญ่ขึ้น หรือใช้โหมดจิ้มสี'); return; }
     status('เก็บขอบ…');
     await new Promise(r => setTimeout(r, 30));     // ให้ปุ่มอัปเดตข้อความก่อนคำนวณ
+    const firstCut = !rec.cut;
     cuts[engine] = cut;
     rec.aiSrc = src; rec.cuts = cuts; rec.cut = cut; rec.engine = engine;
     applyCut(img, rec);
-    toast(fellBack ? 'ตัดพื้นหลังแล้วด้วย AI ตัวสำรอง (ตัวหลักใช้ไม่ได้ในรอบนี้) — เก็บงานต่อด้วยยางลบได้'
-                   : 'ตัดพื้นหลังแล้ว — ไม่ถูกใจกด "ลองอีกแบบ" · มีของอื่นติดมากด "เฉพาะชิ้นหลัก"');
+    const clear = firstCut ? autoTransparent() : bgTransparent;
+    toast((fellBack ? 'ตัดพื้นหลังแล้วด้วย AI ตัวสำรอง' : 'ตัดพื้นหลังแล้ว')
+      + (clear ? ' เป็นพื้นใส (ลายตาราง = ไม่มีพื้นหลัง)' : ' — พื้นที่เห็นคือสีหน้างาน กด "โปร่งใส" ด้านบนถ้าต้องการพื้นใส')
+      + ' · ไม่ถูกใจกด "ลองอีกแบบ"');
   } catch(err){
     console.error('AI remove failed:', err);
     toast('AI ใช้ไม่ได้ตอนนี้ — ต้องออนไลน์ครั้งแรกเพื่อโหลดโมเดล ระหว่างนี้ใช้โหมดจิ้มสีแทนได้');
@@ -1836,6 +1856,41 @@ async function runAI(btn, pickEngine){
     btn.textContent = orig;
   }
 }
+/* โหลดเฉพาะรูปที่เลือก: พื้นใส ขนาดพิกเซลเต็มของรูปต้นฉบับ ตัดขอบว่างทิ้ง */
+async function downloadCutout(){
+  const img = getActiveImage() || topImage();
+  if (!img){ toast('ยังไม่มีรูปในงาน — อัปโหลดรูปก่อน'); return; }
+  const el = img._element, w = elW(el), h = elH(el);
+  let c;
+  if ((img.angle || 0) % 360 === 0 && !img.shadow){
+    c = document.createElement('canvas'); c.width = w; c.height = h;
+    const x = c.getContext('2d');
+    x.translate(img.flipX ? w : 0, img.flipY ? h : 0);
+    x.scale(img.flipX ? -1 : 1, img.flipY ? -1 : 1);
+    x.globalAlpha = img.opacity ?? 1;
+    x.drawImage(el, 0, 0, w, h);
+  } else c = img.toCanvasElement({ multiplier: 1 / Math.max(Math.abs(img.scaleX), Math.abs(img.scaleY)) });
+  const W = c.width, H = c.height, x = c.getContext('2d'), STEP = 512;
+  let x0 = W, y0 = H, x1 = -1, y1 = -1, clear = false;
+  for (let ty = 0; ty < H; ty += STEP){
+    const th = Math.min(STEP, H - ty), d = x.getImageData(0, ty, W, th).data;
+    for (let y = 0, j = 3; y < th; y++) for (let i = 0; i < W; i++, j += 4){
+      if (d[j] < 250) clear = true;
+      if (d[j] > 4){ if (i < x0) x0 = i; if (i > x1) x1 = i; if (ty+y < y0) y0 = ty+y; if (ty+y > y1) y1 = ty+y; }
+    }
+  }
+  if (x1 < 0){ toast('รูปนี้ว่างเปล่า ไม่มีอะไรให้โหลด'); return; }
+  if (!clear){ toast('รูปนี้ยังมีพื้นหลังอยู่ — กด "ลบพื้นหลังอัตโนมัติ (AI)" ก่อน'); return; }
+  const o = document.createElement('canvas'); o.width = x1 - x0 + 1; o.height = y1 - y0 + 1;
+  o.getContext('2d').drawImage(c, -x0, -y0);
+  const blob = await new Promise(r => o.toBlob(r, 'image/png'));
+  const name = (img.name || 'tesr-image').replace(/^(รูป|GIF): /, '').replace(/[\\/:*?"<>|]+/g, '-').trim() || 'tesr-image';
+  const url = URL.createObjectURL(blob);
+  downloadURL(url, name + '-transparent.png');
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+  toast(`โหลด PNG พื้นใสแล้ว ${o.width}×${o.height} px`);
+}
+$('dlCut').onclick = downloadCutout;
 $('aiRemove').onclick = e => runAI(e.currentTarget, () => 'main');
 $('aiOther').onclick  = e => runAI(e.currentTarget, rec => rec.cut && rec.engine === 'main' ? 'alt' : 'main');
 
@@ -2184,7 +2239,7 @@ const TPL = {
   product(){
     setNoSnap(() => {
       setDesignSizeQuiet(1000,1000,{ label:'สินค้า Shop — 1000×1000', phys:'สำหรับ tesrshop.com' });
-      bgTransparent=false; holder.classList.remove('transparent');
+      bgTransparent=false; syncTransparentUI();
       canvas.setBackgroundColor('#FFFFFF', ()=>{});
       clearAll();
       canvas.add(new fabric.Rect({ left:500, top:500, originX:'center', originY:'center', width:944, height:944, fill:'', stroke:'#C9A84C', strokeWidth:6, strokeUniform:true, name:'กรอบทอง' }));
@@ -2196,7 +2251,7 @@ const TPL = {
   promo(){
     setNoSnap(() => {
       setDesignSizeQuiet(1200,630,{ label:'โพสต์ Facebook — 1200×630', phys:'' });
-      bgTransparent=false; holder.classList.remove('transparent');
+      bgTransparent=false; syncTransparentUI();
       canvas.setBackgroundColor('#000000', ()=>{});
       clearAll();
       canvas.add(new fabric.Rect({ left:0, top:452, width:1200, height:178, fill:'#8B0000', name:'แถบแดง', selectable:true }));
@@ -2210,7 +2265,7 @@ const TPL = {
   course(){
     setNoSnap(() => {
       setDesignSizeQuiet(1280,720,{ label:'สไลด์พรีเซนต์ 16:9 — 1280×720', phys:'อัตราส่วนเท่าจอ TV/โปรเจกเตอร์' });
-      bgTransparent=false; holder.classList.remove('transparent');
+      bgTransparent=false; syncTransparentUI();
       canvas.setBackgroundColor('#0D0D0F', ()=>{});
       clearAll();
       canvas.add(new fabric.Rect({ left:0, top:0, width:14, height:720, fill:'#8B0000', name:'แถบข้าง' }));
@@ -2258,11 +2313,17 @@ $('exportBtn').onclick = () => {
   const multi = pages.length > 1;
   $('expScopeRow').style.display = multi ? 'flex' : 'none';
   if (!multi) $('expScope').value = 'cur';
+  if (bgTransparent && $('expFormat').value === 'jpeg') $('expFormat').value = 'png';   // JPG เก็บพื้นใสไม่ได้
+  $('expFormat').onchange();
   $('exportModal').classList.add('show');
 };
 $('expCancel').onclick = () => $('exportModal').classList.remove('show');
-$('expFormat').onchange = e => {
-  const f = e.target.value;
+$('expFormat').onchange = () => {
+  const f = $('expFormat').value, note = $('expClearNote');
+  note.style.display = bgTransparent ? 'block' : 'none';
+  note.textContent = f === 'png' ? '✓ ไฟล์ที่ได้จะเป็นพื้นใส ไม่มีพื้นหลัง'
+    : f === 'pptx' || f === 'html' ? '✓ รูปในไฟล์เป็นพื้นใส'
+    : '⚠ ไฟล์ชนิดนี้เก็บพื้นใสไม่ได้ พื้นหลังจะถูกเติมสี — อยากได้พื้นใสให้เลือก PNG';
   $('expQualityRow').style.display = f === 'jpeg' ? 'flex' : 'none';
   $('expDurRow').style.display   = f === 'webm' ? 'flex' : 'none';
   $('expScaleRow').style.display = f === 'webm' ? 'none' : 'flex';
